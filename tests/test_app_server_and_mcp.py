@@ -12,7 +12,7 @@ import unittest
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from codex_mcp_bridge.app_server import CodexAppServerClient
+from codex_mcp_bridge.app_server import AppServerError, CodexAppServerClient
 from codex_mcp_bridge.mcp_server import create_mcp_server
 from codex_mcp_bridge.models import BridgeConfig
 
@@ -79,7 +79,10 @@ class TestAppServerAndMcp(unittest.TestCase):
         self.client.close()
         resumed = self.client.continue_thread(thread_id="thr_1", prompt="After restart")
         self.assertEqual(resumed.status, "completed")
-        self.assertEqual(resumed.agent_messages[-1], "Done: After restart")
+        self.assertEqual(resumed.agent_messages, ["Done: After restart"])
+        self.assertNotEqual(resumed.turn_id, state.turn_id)
+        with self.assertRaisesRegex(AppServerError, "not found"):
+            self.client.get_turn_status(thread_id="thr_1", turn_id=state.turn_id)
 
         forked = self.client.fork_thread_and_turn(thread_id="thr_1", prompt="Try option B")
         self.assertTrue(forked.thread_id.startswith("thr_fork_"))
@@ -166,6 +169,33 @@ class TestAppServerAndMcp(unittest.TestCase):
                 ("turn/start", {"model": "test-model", "effort": "high"}),
                 ("thread/start", {"model": "default-model"}),
                 ("turn/start", {"model": "default-model", "effort": "medium"}),
+            ],
+        )
+
+    def test_client_normalizes_blank_model_and_effort(self) -> None:
+        self.config.default_model = " default-model "
+        self.config.default_effort = " medium "
+        state = self.client.start_thread_and_turn(prompt="Use defaults", model=" ", effort="")
+
+        self.client.close()
+        self.client.continue_thread(state.thread_id, "Resume", model=" ", effort="\t")
+        self.client.fork_thread_and_turn(state.thread_id, "Fork", model="", effort=" ")
+
+        self.config.default_model = " "
+        self.config.default_effort = ""
+        self.client.start_thread_and_turn(prompt="Use Codex settings")
+
+        self.assertEqual(
+            self._model_and_effort_requests(),
+            [
+                ("thread/start", {"model": "default-model"}),
+                ("turn/start", {"model": "default-model", "effort": "medium"}),
+                ("thread/resume", {}),
+                ("turn/start", {}),
+                ("thread/fork", {}),
+                ("turn/start", {}),
+                ("thread/start", {}),
+                ("turn/start", {}),
             ],
         )
 

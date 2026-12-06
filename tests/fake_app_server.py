@@ -3,6 +3,7 @@
 import json
 import sys
 import time
+from uuid import uuid4
 
 
 TRACKED_METHODS = {"thread/start", "thread/resume", "thread/fork", "turn/start"}
@@ -14,7 +15,6 @@ def emit(obj):
 
 
 def main(request_log=None):
-    turn_counter = 0
     thread_counter = 0
     active_turn = None
 
@@ -119,9 +119,8 @@ def main(request_log=None):
             continue
 
         if method == "turn/start":
-            turn_counter += 1
             tid = params["threadId"]
-            turn_id = f"turn_{turn_counter}"
+            turn_id = f"turn_{uuid4().hex}"
             prompt = params["input"][0]["text"]
             emit({"jsonrpc": "2.0", "id": req_id, "result": {"turn": {"id": turn_id, "status": "inProgress", "items": []}}})
             emit({"jsonrpc": "2.0", "method": "turn/started", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "inProgress", "items": []}}})

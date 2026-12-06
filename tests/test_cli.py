@@ -15,7 +15,7 @@ class TestCliConfig(unittest.TestCase):
         self.assertIsNone(config.default_effort)
 
     @patch.dict(
-        os.environ, {"CODEX_DEFAULT_MODEL": "env-model", "CODEX_DEFAULT_EFFORT": "low"}, clear=True
+        os.environ, {"CODEX_DEFAULT_MODEL": " env-model ", "CODEX_DEFAULT_EFFORT": " low "}, clear=True
     )
     def test_model_and_effort_environment_defaults(self) -> None:
         config = build_config_from_args([])
@@ -26,6 +26,16 @@ class TestCliConfig(unittest.TestCase):
         os.environ, {"CODEX_DEFAULT_MODEL": "env-model", "CODEX_DEFAULT_EFFORT": "low"}, clear=True
     )
     def test_model_and_effort_flags_override_environment(self) -> None:
-        config = build_config_from_args(["--model", "cli-model", "--effort", "xhigh"])
+        config = build_config_from_args(["--model", " cli-model ", "--effort", " xhigh "])
         self.assertEqual(config.default_model, "cli-model")
         self.assertEqual(config.default_effort, "xhigh")
+
+    @patch.dict(
+        os.environ, {"CODEX_DEFAULT_MODEL": " \t", "CODEX_DEFAULT_EFFORT": ""}, clear=True
+    )
+    def test_blank_model_and_effort_are_unset(self) -> None:
+        for args in ([], ["--model", "", "--effort", " \t"]):
+            with self.subTest(args=args):
+                config = build_config_from_args(args)
+                self.assertIsNone(config.default_model)
+                self.assertIsNone(config.default_effort)

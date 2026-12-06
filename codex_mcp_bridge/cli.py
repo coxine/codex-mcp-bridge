@@ -6,7 +6,7 @@ import os
 import sys
 
 from .mcp_server import create_mcp_server
-from .models import BridgeConfig, resolve_default_codex_bin
+from .models import BridgeConfig, normalize_optional_string, resolve_default_codex_bin
 
 
 def _configure_logging(level_name: str, log_file: str | None) -> None:
@@ -61,8 +61,8 @@ def build_config_from_args(argv: list[str] | None = None) -> BridgeConfig:
         default_sandbox=ns.sandbox,
         default_approval_policy=ns.approval_policy,
         default_wait_seconds=ns.wait_seconds,
-        default_model=ns.model,
-        default_effort=ns.effort,
+        default_model=normalize_optional_string(ns.model),
+        default_effort=normalize_optional_string(ns.effort),
     )
 
 
