@@ -49,6 +49,7 @@ def build_config_from_args(argv: list[str] | None = None) -> BridgeConfig:
         default=float(os.environ.get("CODEX_DEFAULT_WAIT_SECONDS", "120")),
     )
     parser.add_argument("--model", default=os.environ.get("CODEX_DEFAULT_MODEL"))
+    parser.add_argument("--effort", default=os.environ.get("CODEX_DEFAULT_EFFORT"))
     parser.add_argument("--log-level", default=os.environ.get("CODEX_LOG_LEVEL", "WARNING"))
     parser.add_argument("--log-file", default=os.environ.get("CODEX_LOG_FILE"))
 
@@ -61,6 +62,7 @@ def build_config_from_args(argv: list[str] | None = None) -> BridgeConfig:
         default_approval_policy=ns.approval_policy,
         default_wait_seconds=ns.wait_seconds,
         default_model=ns.model,
+        default_effort=ns.effort,
     )
 
 

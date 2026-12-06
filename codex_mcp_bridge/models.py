@@ -32,6 +32,7 @@ class BridgeConfig:
     default_model: str | None = None
     max_diff_chars: int = 4000
     max_failed_output_lines: int = 25
+    default_effort: str | None = None
 
 
 @dataclass(slots=True)

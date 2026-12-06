@@ -441,6 +441,7 @@ class CodexAppServerClient:
         approval_policy: str | None = None,
         developer_instructions: str | None = None,
         wait_seconds: float | None = None,
+        effort: str | None = None,
     ) -> TurnState:
         """Create a new Codex thread and execute its first turn."""
         self.ensure_started()
@@ -464,7 +465,10 @@ class CodexAppServerClient:
             if effective_cwd:
                 self._thread_cwds[thread_id] = str(effective_cwd)
 
-        return self._run_turn(thread_id, prompt, cwd, chosen_model, wait_seconds)
+        chosen_effort = effort if effort is not None else self.config.default_effort
+        return self._run_turn(
+            thread_id, prompt, cwd, chosen_model, wait_seconds, effort=chosen_effort
+        )
 
     def continue_thread(
         self,
@@ -475,6 +479,7 @@ class CodexAppServerClient:
         sandbox: str | None = None,
         approval_policy: str | None = None,
         wait_seconds: float | None = None,
+        effort: str | None = None,
     ) -> TurnState:
         """Continue an existing thread, resuming it first if not loaded in memory."""
         self.ensure_started()
@@ -499,7 +504,7 @@ class CodexAppServerClient:
                 if effective_cwd:
                     self._thread_cwds[thread_id] = str(effective_cwd)
 
-        return self._run_turn(thread_id, prompt, cwd, model, wait_seconds)
+        return self._run_turn(thread_id, prompt, cwd, model, wait_seconds, effort=effort)
 
     def fork_thread_and_turn(
         self,
@@ -510,6 +515,7 @@ class CodexAppServerClient:
         sandbox: str | None = None,
         approval_policy: str | None = None,
         wait_seconds: float | None = None,
+        effort: str | None = None,
     ) -> TurnState:
         """Fork an existing thread into a new branch and start a turn on the fork."""
         self.ensure_started()
@@ -532,7 +538,7 @@ class CodexAppServerClient:
             if effective_cwd:
                 self._thread_cwds[forked_id] = str(effective_cwd)
 
-        return self._run_turn(forked_id, prompt, cwd, model, wait_seconds)
+        return self._run_turn(forked_id, prompt, cwd, model, wait_seconds, effort=effort)
 
     def _run_turn(
         self,
@@ -541,6 +547,7 @@ class CodexAppServerClient:
         cwd: str | None,
         model: str | None,
         wait_seconds: float | None,
+        effort: str | None = None,
     ) -> TurnState:
         turn_params: dict[str, Any] = {
             "threadId": thread_id,
@@ -550,6 +557,8 @@ class CodexAppServerClient:
             turn_params["cwd"] = cwd
         if model:
             turn_params["model"] = model
+        if effort is not None:
+            turn_params["effort"] = effort
 
         res = self._rpc_call("turn/start", turn_params)
         turn_id = str((res.get("turn") or {})["id"])

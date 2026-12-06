@@ -5,12 +5,15 @@ import sys
 import time
 
 
+TRACKED_METHODS = {"thread/start", "thread/resume", "thread/fork", "turn/start"}
+
+
 def emit(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
 
 
-def main():
+def main(request_log=None):
     turn_counter = 0
     thread_counter = 0
     active_turn = None
@@ -26,6 +29,10 @@ def main():
 
         if req_id is None:
             continue
+
+        if request_log is not None and method in TRACKED_METHODS:
+            with open(request_log, "a", encoding="utf-8") as log:
+                log.write(json.dumps({"method": method, "params": params}) + "\n")
 
         if method == "initialize":
             emit({"jsonrpc": "2.0", "id": req_id, "result": {"userAgent": "fake-codex/0.166.0"}})
@@ -250,4 +257,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(*sys.argv[1:])

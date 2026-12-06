@@ -19,6 +19,15 @@ ApprovalLiteral = Literal["untrusted", "on-request", "never"]
 _T = TypeVar("_T")
 
 
+def _strip_optional(value: str | None, name: str) -> str | None:
+    if value is None:
+        return None
+    value = value.strip()
+    if not value:
+        raise ToolError(f"'{name}' must not be empty.")
+    return value
+
+
 async def _run_codex(fn: Callable[[], _T]) -> _T:
     """Run a blocking Codex client call in a worker thread and convert errors to ToolError."""
     try:
@@ -61,15 +70,19 @@ def create_mcp_server(
         developer_instructions: str | None = None,
         wait_seconds: float | None = None,
         include_diff: bool = False,
+        effort: str | None = None,
     ) -> str:
-        """Start a fresh Codex thread and run a bounded engineering task."""
+        """Start a fresh Codex thread, optionally overriding the default model and reasoning effort."""
         if not prompt.strip():
             raise ToolError("'prompt' must not be empty.")
+        model = _strip_optional(model, "model")
+        effort = _strip_optional(effort, "effort")
         state = await _run_codex(
             lambda: codex.start_thread_and_turn(
                 prompt=prompt,
                 cwd=cwd,
                 model=model,
+                effort=effort,
                 sandbox=sandbox,
                 approval_policy=approval_policy,
                 developer_instructions=developer_instructions,
@@ -88,16 +101,20 @@ def create_mcp_server(
         model: str | None = None,
         wait_seconds: float | None = None,
         include_diff: bool = False,
+        effort: str | None = None,
     ) -> str:
-        """Continue an existing Codex thread (auto-resuming if needed) for follow-up fixes."""
+        """Continue a Codex thread, auto-resuming as needed, with optional model and effort overrides."""
         if not thread_id.strip() or not prompt.strip():
             raise ToolError("'thread_id' and 'prompt' must not be empty.")
+        model = _strip_optional(model, "model")
+        effort = _strip_optional(effort, "effort")
         state = await _run_codex(
             lambda: codex.continue_thread(
                 thread_id=thread_id,
                 prompt=prompt,
                 cwd=cwd,
                 model=model,
+                effort=effort,
                 wait_seconds=wait_seconds,
             )
         )
@@ -112,15 +129,21 @@ def create_mcp_server(
         cwd: str | None = None,
         wait_seconds: float | None = None,
         include_diff: bool = False,
+        model: str | None = None,
+        effort: str | None = None,
     ) -> str:
-        """Fork an existing Codex thread into a new branch to explore an alternative approach."""
+        """Fork a Codex thread and run a turn with optional model and effort overrides."""
         if not thread_id.strip() or not prompt.strip():
             raise ToolError("'thread_id' and 'prompt' must not be empty.")
+        model = _strip_optional(model, "model")
+        effort = _strip_optional(effort, "effort")
         state = await _run_codex(
             lambda: codex.fork_thread_and_turn(
                 thread_id=thread_id,
                 prompt=prompt,
                 cwd=cwd,
+                model=model,
+                effort=effort,
                 wait_seconds=wait_seconds,
             )
         )
