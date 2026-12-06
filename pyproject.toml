@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codex-mcp-bridge"
+version = "0.2.0"
+description = "Lightweight uv-managed MCP stdio bridge for OpenAI Codex app-server (Python 3.12+)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=1.2.0",
+]
+
+[project.scripts]
+codex-mcp-bridge = "codex_mcp_bridge.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["codex_mcp_bridge*"]
