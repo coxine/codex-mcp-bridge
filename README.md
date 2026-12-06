@@ -28,7 +28,7 @@
 ### 1. 克隆并初始化环境
 
 ```bash
-git clone <your-repo-url> codex-mcp-bridge
+git clone https://github.com/coxine/codex-mcp-bridge codex-mcp-bridge
 cd codex-mcp-bridge
 uv sync
 ```
