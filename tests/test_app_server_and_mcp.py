@@ -1,24 +1,27 @@
 """End-to-end protocol tests for CodexAppServerClient and MCPServer."""
 
 import asyncio
+from functools import partial
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from codex_mcp_bridge.app_server import CodexAppServerClient
+from codex_mcp_bridge.app_server import AppServerError, CodexAppServerClient
 from codex_mcp_bridge.mcp_server import create_mcp_server
 from codex_mcp_bridge.models import BridgeConfig
 
 FAKE_SERVER_PATH = os.path.join(os.path.dirname(__file__), "fake_app_server.py")
 
 
-def _fake_process_factory(_cmd: list[str]) -> subprocess.Popen[str]:
+def _fake_process_factory(_cmd: list[str], request_log: Path) -> subprocess.Popen[str]:
     return subprocess.Popen(
-        [sys.executable, "-u", FAKE_SERVER_PATH],
+        [sys.executable, "-u", FAKE_SERVER_PATH, str(request_log)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -35,16 +38,30 @@ def _extract_result_text(result) -> str:
 
 class TestAppServerAndMcp(unittest.TestCase):
     def setUp(self) -> None:
+        request_dir = self.enterContext(TemporaryDirectory())
+        self.request_log = Path(request_dir) / "requests.jsonl"
         self.config = BridgeConfig(
             codex_bin="codex",
             approval_mode="workspace_auto",
             default_wait_seconds=5.0,
             rpc_timeout_seconds=5.0,
         )
-        self.client = CodexAppServerClient(self.config, process_factory=_fake_process_factory)
+        self.client = CodexAppServerClient(
+            self.config,
+            process_factory=partial(_fake_process_factory, request_log=self.request_log),
+        )
 
     def tearDown(self) -> None:
         self.client.close()
+
+    def _model_and_effort_requests(self) -> list[tuple[str, dict[str, str]]]:
+        requests = []
+        for line in self.request_log.read_text(encoding="utf-8").splitlines():
+            request = json.loads(line)
+            params = request["params"]
+            options = {key: params[key] for key in ("model", "effort") if key in params}
+            requests.append((request["method"], options))
+        return requests
 
     def test_start_continue_fork_and_anti_noise(self) -> None:
         state = self.client.start_thread_and_turn(prompt="Implement feature X", cwd="/tmp/ws")
@@ -62,7 +79,10 @@ class TestAppServerAndMcp(unittest.TestCase):
         self.client.close()
         resumed = self.client.continue_thread(thread_id="thr_1", prompt="After restart")
         self.assertEqual(resumed.status, "completed")
-        self.assertEqual(resumed.agent_messages[-1], "Done: After restart")
+        self.assertEqual(resumed.agent_messages, ["Done: After restart"])
+        self.assertNotEqual(resumed.turn_id, state.turn_id)
+        with self.assertRaisesRegex(AppServerError, "not found"):
+            self.client.get_turn_status(thread_id="thr_1", turn_id=state.turn_id)
 
         forked = self.client.fork_thread_and_turn(thread_id="thr_1", prompt="Try option B")
         self.assertTrue(forked.thread_id.startswith("thr_fork_"))
@@ -129,6 +149,152 @@ class TestAppServerAndMcp(unittest.TestCase):
                 await mcp.call_tool("codex_start", {"prompt": "   "})
 
         asyncio.run(_exercise())
+
+    def test_mcp_start_model_and_effort_overrides_and_defaults(self) -> None:
+        self.config.default_model = "default-model"
+        self.config.default_effort = "medium"
+        mcp = create_mcp_server(self.config, client=self.client)
+
+        async def _exercise() -> None:
+            await mcp.call_tool(
+                "codex_start", {"prompt": "Start", "model": " test-model ", "effort": " high "}
+            )
+            await mcp.call_tool("codex_start", {"prompt": "Use bridge defaults"})
+
+        asyncio.run(_exercise())
+        self.assertEqual(
+            self._model_and_effort_requests(),
+            [
+                ("thread/start", {"model": "test-model"}),
+                ("turn/start", {"model": "test-model", "effort": "high"}),
+                ("thread/start", {"model": "default-model"}),
+                ("turn/start", {"model": "default-model", "effort": "medium"}),
+            ],
+        )
+
+    def test_client_normalizes_blank_model_and_effort(self) -> None:
+        self.config.default_model = " default-model "
+        self.config.default_effort = " medium "
+        state = self.client.start_thread_and_turn(prompt="Use defaults", model=" ", effort="")
+
+        self.client.close()
+        self.client.continue_thread(state.thread_id, "Resume", model=" ", effort="\t")
+        self.client.fork_thread_and_turn(state.thread_id, "Fork", model="", effort=" ")
+
+        self.config.default_model = " "
+        self.config.default_effort = ""
+        self.client.start_thread_and_turn(prompt="Use Codex settings")
+
+        self.assertEqual(
+            self._model_and_effort_requests(),
+            [
+                ("thread/start", {"model": "default-model"}),
+                ("turn/start", {"model": "default-model", "effort": "medium"}),
+                ("thread/resume", {}),
+                ("turn/start", {}),
+                ("thread/fork", {}),
+                ("turn/start", {}),
+                ("thread/start", {}),
+                ("turn/start", {}),
+            ],
+        )
+
+    def test_mcp_continue_model_and_effort_before_and_after_restart(self) -> None:
+        self.config.default_model = "default-model"
+        self.config.default_effort = "medium"
+        mcp = create_mcp_server(self.config, client=self.client)
+
+        async def _exercise() -> None:
+            start = await mcp.call_tool("codex_start", {"prompt": "Start"})
+            thread_id = json.loads(_extract_result_text(start))["thread_id"]
+            await mcp.call_tool(
+                "codex_continue",
+                {
+                    "thread_id": thread_id,
+                    "prompt": "Continue",
+                    "model": " live-model ",
+                    "effort": " low ",
+                },
+            )
+            self.client.close()
+            await mcp.call_tool(
+                "codex_continue",
+                {
+                    "thread_id": thread_id,
+                    "prompt": "Resume",
+                    "model": " resume-model ",
+                    "effort": " xhigh ",
+                },
+            )
+            self.client.close()
+            await mcp.call_tool(
+                "codex_continue", {"thread_id": thread_id, "prompt": "Resume with thread settings"}
+            )
+
+        asyncio.run(_exercise())
+        self.assertEqual(
+            self._model_and_effort_requests(),
+            [
+                ("thread/start", {"model": "default-model"}),
+                ("turn/start", {"model": "default-model", "effort": "medium"}),
+                ("turn/start", {"model": "live-model", "effort": "low"}),
+                ("thread/resume", {"model": "resume-model"}),
+                ("turn/start", {"model": "resume-model", "effort": "xhigh"}),
+                ("thread/resume", {}),
+                ("turn/start", {}),
+            ],
+        )
+
+    def test_mcp_fork_model_and_effort_overrides_and_omission(self) -> None:
+        self.config.default_model = "default-model"
+        self.config.default_effort = "medium"
+        mcp = create_mcp_server(self.config, client=self.client)
+
+        async def _exercise() -> None:
+            start = await mcp.call_tool("codex_start", {"prompt": "Start"})
+            thread_id = json.loads(_extract_result_text(start))["thread_id"]
+            await mcp.call_tool(
+                "codex_fork",
+                {
+                    "thread_id": thread_id,
+                    "prompt": "Fork",
+                    "model": " fork-model ",
+                    "effort": " none ",
+                },
+            )
+            await mcp.call_tool(
+                "codex_fork", {"thread_id": thread_id, "prompt": "Fork with thread settings"}
+            )
+
+        asyncio.run(_exercise())
+        self.assertEqual(
+            self._model_and_effort_requests(),
+            [
+                ("thread/start", {"model": "default-model"}),
+                ("turn/start", {"model": "default-model", "effort": "medium"}),
+                ("thread/fork", {"model": "fork-model"}),
+                ("turn/start", {"model": "fork-model", "effort": "none"}),
+                ("thread/fork", {}),
+                ("turn/start", {}),
+            ],
+        )
+
+    def test_mcp_rejects_blank_model_and_effort(self) -> None:
+        mcp = create_mcp_server(self.config, client=self.client)
+
+        async def _exercise() -> None:
+            for tool in ("codex_start", "codex_continue", "codex_fork"):
+                args = {"prompt": "Test"}
+                if tool != "codex_start":
+                    args["thread_id"] = "thr_1"
+                for parameter in ("model", "effort"):
+                    for value in ("", " \t\n"):
+                        with self.subTest(tool=tool, parameter=parameter, value=value):
+                            with self.assertRaisesRegex(ToolError, f"'{parameter}' must not be empty"):
+                                await mcp.call_tool(tool, {**args, parameter: value})
+
+        asyncio.run(_exercise())
+        self.assertFalse(self.request_log.exists())
 
 
 if __name__ == "__main__":

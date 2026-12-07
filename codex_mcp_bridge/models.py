@@ -7,6 +7,11 @@ import threading
 from typing import Any
 
 
+def normalize_optional_string(value: str | None) -> str | None:
+    """Strip an optional configuration value and treat blank strings as unset."""
+    return (value or "").strip() or None
+
+
 def resolve_default_codex_bin() -> str:
     """Resolve the Codex CLI binary from CODEX_BIN, PATH, or ~/.local/bin/codex."""
     if env_bin := os.environ.get("CODEX_BIN"):
@@ -32,6 +37,7 @@ class BridgeConfig:
     default_model: str | None = None
     max_diff_chars: int = 4000
     max_failed_output_lines: int = 25
+    default_effort: str | None = None
 
 
 @dataclass(slots=True)
