@@ -69,9 +69,14 @@ uv sync
 
 > 如果你的 `codex` 不在默认 `PATH` 或 `~/.local/bin/codex` 下，可在 `"args"` 中追加 `"--codex-bin", "/path/to/codex"`，或通过 `"env": { "CODEX_BIN": "/path/to/codex" }` 指定。
 
-### 3. （可选）配置主控 Agent 协作规则
+### 3. （可选）配置主控 Agent 协作规则与 `AGENTS.md`
 
-参考 [`examples/antigravity_orchestrator_rule.md`](examples/antigravity_orchestrator_rule.md)，将其加入你的全局或项目规则文件（如 `AGENTS.md` / `.agents/rules/` / `CLAUDE.md`），让主控 Agent 专注把控方向、调用 `codex-bridge` 编码并在验收真实 `git diff` 与测试后向你汇报。
+* **主控侧协作规则**：参考 [`examples/antigravity_orchestrator_rule.md`](examples/antigravity_orchestrator_rule.md)，将其加入你的全局或项目规则文件（如 `.agents/rules/` / `CLAUDE.md` / 全局 Skill），让主控 Agent 专注把控方向、调用 `codex-bridge` 编码并在验收真实 `git diff` 与测试后向你汇报。
+* **仓库级双端契约（`AGENTS.md` 参考模板）**：参考 [`examples/AGENTS.md`](examples/AGENTS.md)，可直接复制到业务仓库根目录作为 `AGENTS.md`。模板沉淀了多智能体协作中的核心工程实践：
+  * **角色与不变量分工**：主控给出问题现象、系统级不变量与反例约束，不替 Codex 拍板局部改法；Codex 负责全链路实现、单测补全并在遇阻时如实上浮，禁止越权 `git push` 或绕过沙箱。
+  * **Worktree 隔离与独立验收**：一功能一 `git worktree`；同一任务内用 `codex_continue` 返工收敛（≤ 2～3 轮），跨任务/试错用 `codex_start` 或 `codex_fork`；完成后先看 `diff_stat`，再由独立只读 reviewer 核对真实 `git diff` 与全量测试。
+  * **阶段性提权**：日常保持 `workspace-write` + `on-request`；仅在需要短时真机/环境冒烟验证时，通过 `codex_continue` 显式放宽 `sandbox` 与 `approval_policy` 并限定白名单边界。
+  * **单任务与多路并发调度**：单任务直接等待或长轮询 `codex_status`；多路并行先建独立 `worktree`，再用带 MCP 权限的 subagent 各自托管等待（遇 `denied_approvals` / `pending_user_input` 立即上报），且**调度与最终验收分离**。
 
 ---
 
