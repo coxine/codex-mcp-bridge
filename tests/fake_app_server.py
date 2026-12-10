@@ -7,6 +7,8 @@ from uuid import uuid4
 
 
 TRACKED_METHODS = {"thread/start", "thread/resume", "thread/fork", "turn/start"}
+FAILED_COMMAND = "python3 - <<'PY'\nprint('example')\nraise SystemExit(1)\nPY"
+FAILED_OUTPUT = "\n".join(f"error line {i}" for i in range(1, 31))
 
 
 def emit(obj):
@@ -111,7 +113,15 @@ def main(request_log=None):
                                 "cwd": "/tmp/ws",
                                 "model": "gpt-test",
                                 "updatedAt": 1700000000,
-                            }
+                                "status": (
+                                    {"type": "active", "activeFlags": ["waitingOnApproval"]}
+                                    if active_turn and active_turn[0] == "thr_1"
+                                    else {"type": "idle"}
+                                ),
+                            },
+                            {"id": "unloaded", "status": "notLoaded"},
+                            {"id": "errored", "status": {"type": "systemError"}},
+                            {"id": "legacy"},
                         ]
                     },
                 }
@@ -186,6 +196,22 @@ def main(request_log=None):
                 "params": {
                     "threadId": tid,
                     "turnId": turn_id,
+                    "item": {
+                        "id": "cmd_failed",
+                        "type": "commandExecution",
+                        "command": FAILED_COMMAND,
+                        "exitCode": 1,
+                        "status": "failed",
+                        "aggregatedOutput": FAILED_OUTPUT,
+                    },
+                },
+            })
+            emit({
+                "jsonrpc": "2.0",
+                "method": "item/completed",
+                "params": {
+                    "threadId": tid,
+                    "turnId": turn_id,
                     "completedAtMs": 110,
                     "item": {
                         "id": "fc_1",
@@ -198,7 +224,11 @@ def main(request_log=None):
             emit({
                 "jsonrpc": "2.0",
                 "method": "turn/diff/updated",
-                "params": {"threadId": tid, "turnId": turn_id, "diff": "--- a/app.py\n+++ b/app.py\n+print('hi')\n"},
+                "params": {
+                    "threadId": tid,
+                    "turnId": turn_id,
+                    "diff": "--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-print('old')\n+print('hi')\n",
+                },
             })
             emit({
                 "jsonrpc": "2.0",

@@ -4,14 +4,14 @@
 
 ## 核心特性
 
-- **抗噪音输出**：自动吞掉 `item/agentMessage/delta`、`item/commandExecution/outputDelta` 等流式刷屏日志，只向主控 Agent 返回 `thread_id`、`status`、`final_message`、`changed_files`、命令执行摘要（仅失败命令附带末尾 25 行输出）与审批拦截原因。
+- **抗噪音输出**：自动吞掉 `item/agentMessage/delta`、`item/commandExecution/outputDelta` 等流式刷屏日志；默认精简 `commands_run`（单行预览 ≤160 字符，失败命令仅保留末尾 10 行报错；排错时可传 `include_command_bodies=True` 展开完整命令与输出），只向主控 Agent 返回 `thread_id`、`status`、`final_message`、`changed_files`、轻量化 `diff_stat`（改动文件与 `+增/-删` 行数统计）与审批拦截原因。
 - **完整的线程与轮次控制**：
   - `codex_start`：开启干净的 Codex 线程执行独立子任务（支持同步等待或 `wait_seconds=0` 异步启动）
-  - `codex_continue`：在单任务返工闭环内自动 `thread/resume` 并继续上下文
-  - `codex_fork`：基于现有线程分叉试错，不污染原上下文
+  - `codex_continue`：在单任务返工闭环内自动 `thread/resume` 并继续上下文，支持 `sandbox` 与 `approval_policy` 按轮次覆盖
+  - `codex_fork`：基于现有线程分叉试错，支持 `sandbox` 与 `approval_policy` 覆盖，不污染原上下文
   - `codex_steer`：对运行中的任务中途纠偏插话（`turn/steer`）
   - `codex_interrupt`：优雅打断当前轮次（`turn/interrupt`）
-  - `codex_status` / `codex_list_threads`：查询任务进度与恢复历史线程
+  - `codex_status` / `codex_list_threads`：查询任务进度与恢复历史线程（返回 `status` 及本进程追踪的 `active_turn_status`）
 - **双向审批保护**：内置 `ApprovalGuard`（`workspace_auto` / `auto_all` / `strict`），拦截高危命令、工作区外写入和未经授权的权限升级，并将拦截细节透传给编排 Agent。
 
 ---
@@ -75,21 +75,19 @@ uv sync
 
 ---
 
-## 模型与推理强度
+## 参数说明（模型、推理强度、沙箱与精简输出）
 
-| MCP 工具 | `model` | `effort` |
-| --- | --- | --- |
-| `codex_start` | 指定新线程及首轮使用的模型，省略时使用桥接默认值 | 指定首轮的推理强度，省略时使用桥接默认值 |
-| `codex_continue` | 覆盖继续执行时使用的模型，省略时沿用线程设置 | 覆盖本轮的推理强度，省略时沿用线程设置 |
-| `codex_fork` | 覆盖分叉线程及其首轮使用的模型，省略时沿用源线程设置 | 覆盖分叉后首轮的推理强度，省略时沿用源线程设置 |
+| MCP 工具 | `model` / `effort` | `sandbox` / `approval_policy` | 摘要与排查参数 |
+| --- | --- | --- | --- |
+| `codex_start` | 指定新线程及首轮的模型/推理强度 | 指定新线程默认沙箱与审批策略 | 默认返回 `diff_stat` 与单行命令摘要；可选 `include_diff`、`include_command_bodies` |
+| `codex_continue` | 覆盖本轮的模型/推理强度 | 按轮次覆盖沙箱策略与审批策略（已加载线程直接透传 `turn/start`） | 同上 |
+| `codex_fork` | 覆盖分叉线程及首轮的模型/推理强度 | 覆盖分叉线程的沙箱策略与审批策略 | 同上 |
+| `codex_status` | — | — | 支持 `wait_seconds` 长等待，可选 `include_diff`、`include_command_bodies` |
+| `codex_list_threads` | — | — | 返回服务端 `status` 与本进程活跃轮次 `active_turn_status` |
 
-可通过 `--model` 或 `CODEX_DEFAULT_MODEL` 设置默认模型，通过 `--effort` 或
-`CODEX_DEFAULT_EFFORT` 设置默认推理强度。命令行参数优先于对应的环境变量。
-这些默认值用于 `codex_start`，两项均可单独设置。若某项未配置，Codex 会使用自身设置。
-
-工具会去掉 `model` 和 `effort` 两端的空白字符，并拒绝空字符串或纯空白字符串。
-`effort` 的取值包括 `none`、`minimal`、`low`、`medium`、`high` 和 `xhigh`，
-具体支持的取值取决于所用模型。
+* 可通过 `--model` / `CODEX_DEFAULT_MODEL` 与 `--effort` / `CODEX_DEFAULT_EFFORT` 设置默认值（CLI 参数优先于环境变量）。
+* 工具会去掉 `model` 和 `effort` 两端的空白字符，并拒绝空字符串或纯空白字符串；`effort` 取值包括 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`。
+* 若客户端对单次 MCP 调用有超时限制（如 180s），建议将 `wait_seconds` 保持在 `<= 150` 秒，超长任务配合 `codex_status(wait_seconds=120)` 或在主控侧用子智能体（subagent）并行托管。
 
 ## 本地测试
 

@@ -21,6 +21,12 @@ from .summarizer import tail_lines
 
 logger = logging.getLogger(__name__)
 
+_SANDBOX_POLICY_TYPES = {
+    "read-only": "readOnly",
+    "workspace-write": "workspaceWrite",
+    "danger-full-access": "dangerFullAccess",
+}
+
 
 class AppServerError(RuntimeError):
     """Raised when the Codex app-server returns a JSON-RPC error or exits unexpectedly."""
@@ -487,7 +493,10 @@ class CodexAppServerClient:
             self.config.default_effort
         )
         return self._run_turn(
-            thread_id, prompt, cwd, chosen_model, wait_seconds, effort=chosen_effort
+            thread_id, prompt, cwd, chosen_model, wait_seconds,
+            effort=chosen_effort,
+            sandbox=sandbox,
+            approval_policy=approval_policy,
         )
 
     def continue_thread(
@@ -508,7 +517,7 @@ class CodexAppServerClient:
         with self._state_lock:
             is_loaded = thread_id in self._loaded_threads
 
-        if not is_loaded or sandbox or approval_policy:
+        if not is_loaded:
             resume_params: dict[str, Any] = {"threadId": thread_id}
             if cwd:
                 resume_params["cwd"] = cwd
@@ -526,7 +535,12 @@ class CodexAppServerClient:
                 if effective_cwd:
                     self._thread_cwds[thread_id] = str(effective_cwd)
 
-        return self._run_turn(thread_id, prompt, cwd, model, wait_seconds, effort=effort)
+        return self._run_turn(
+            thread_id, prompt, cwd, model, wait_seconds,
+            effort=effort,
+            sandbox=sandbox,
+            approval_policy=approval_policy,
+        )
 
     def fork_thread_and_turn(
         self,
@@ -562,7 +576,12 @@ class CodexAppServerClient:
             if effective_cwd:
                 self._thread_cwds[forked_id] = str(effective_cwd)
 
-        return self._run_turn(forked_id, prompt, cwd, model, wait_seconds, effort=effort)
+        return self._run_turn(
+            forked_id, prompt, cwd, model, wait_seconds,
+            effort=effort,
+            sandbox=sandbox,
+            approval_policy=approval_policy,
+        )
 
     def _run_turn(
         self,
@@ -572,6 +591,9 @@ class CodexAppServerClient:
         model: str | None,
         wait_seconds: float | None,
         effort: str | None = None,
+        *,
+        sandbox: str | None = None,
+        approval_policy: str | None = None,
     ) -> TurnState:
         turn_params: dict[str, Any] = {
             "threadId": thread_id,
@@ -583,6 +605,10 @@ class CodexAppServerClient:
             turn_params["model"] = model
         if effort:
             turn_params["effort"] = effort
+        if sandbox:
+            turn_params["sandboxPolicy"] = {"type": _SANDBOX_POLICY_TYPES[sandbox]}
+        if approval_policy:
+            turn_params["approvalPolicy"] = approval_policy
 
         res = self._rpc_call("turn/start", turn_params)
         turn_id = str((res.get("turn") or {})["id"])
@@ -682,14 +708,25 @@ class CodexAppServerClient:
 
         res = self._rpc_call("thread/list", params)
         raw_threads: Sequence[dict[str, Any]] = res.get("data") or []
-        return [
-            {
-                "id": t.get("id"),
-                "name": t.get("name"),
-                "preview": t.get("preview"),
-                "cwd": t.get("cwd"),
-                "model": t.get("model"),
-                "updated_at": t.get("updatedAt"),
-            }
-            for t in raw_threads
-        ]
+        threads: list[dict[str, Any]] = []
+        with self._state_lock:
+            for raw in raw_threads:
+                thread_id = raw.get("id")
+                thread = {
+                    "id": thread_id,
+                    "name": raw.get("name"),
+                    "preview": raw.get("preview"),
+                    "cwd": raw.get("cwd"),
+                    "model": raw.get("model"),
+                    "updated_at": raw.get("updatedAt"),
+                }
+                status = raw.get("status")
+                if isinstance(status, dict):
+                    status = status.get("type")
+                if isinstance(status, str) and (status := status.strip()):
+                    thread["status"] = status
+                turn_id = self._latest_turn_by_thread.get(thread_id)
+                if turn_id and (state := self._turns.get((thread_id, turn_id))):
+                    thread["active_turn_status"] = state.status
+                threads.append(thread)
+        return threads

@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from mcp.server.mcpserver.exceptions import ToolError
+from fake_app_server import FAILED_COMMAND, FAILED_OUTPUT
 
 from codex_mcp_bridge.app_server import AppServerError, CodexAppServerClient
 from codex_mcp_bridge.mcp_server import create_mcp_server
@@ -54,12 +55,12 @@ class TestAppServerAndMcp(unittest.TestCase):
     def tearDown(self) -> None:
         self.client.close()
 
-    def _model_and_effort_requests(self) -> list[tuple[str, dict[str, str]]]:
+    def _recorded_options(self, *keys: str) -> list[tuple[str, dict]]:
         requests = []
         for line in self.request_log.read_text(encoding="utf-8").splitlines():
             request = json.loads(line)
             params = request["params"]
-            options = {key: params[key] for key in ("model", "effort") if key in params}
+            options = {key: params[key] for key in keys if key in params}
             requests.append((request["method"], options))
         return requests
 
@@ -140,6 +141,15 @@ class TestAppServerAndMcp(unittest.TestCase):
             self.assertEqual(payload["status"], "completed")
             self.assertEqual(payload["final_message"], "Done: Build module")
             self.assertIn("diff_preview", payload)
+            self.assertEqual(
+                payload["diff_stat"],
+                {
+                    "files_changed": 1,
+                    "insertions": 1,
+                    "deletions": 1,
+                    "files": [{"path": "app.py", "insertions": 1, "deletions": 1}],
+                },
+            )
 
             threads_res = await mcp.call_tool("codex_list_threads", {"limit": 5})
             threads_payload = json.loads(_extract_result_text(threads_res))
@@ -147,6 +157,140 @@ class TestAppServerAndMcp(unittest.TestCase):
 
             with self.assertRaises(ToolError):
                 await mcp.call_tool("codex_start", {"prompt": "   "})
+
+        asyncio.run(_exercise())
+
+    def test_mcp_command_body_option_on_all_turn_tools(self) -> None:
+        mcp = create_mcp_server(self.config, client=self.client)
+
+        async def _exercise() -> None:
+            start = await mcp.call_tool("codex_start", {"prompt": "Start"})
+            thread_id = json.loads(_extract_result_text(start))["thread_id"]
+            for tool, params in (
+                ("codex_start", {"prompt": "Start"}),
+                ("codex_continue", {"thread_id": thread_id, "prompt": "Continue"}),
+                ("codex_fork", {"thread_id": thread_id, "prompt": "Fork"}),
+                ("codex_status", {"thread_id": thread_id}),
+            ):
+                for full in (False, True):
+                    with self.subTest(tool=tool, include_command_bodies=full):
+                        args = {**params, "include_command_bodies": True} if full else params
+                        result = await mcp.call_tool(tool, args)
+                        payload = json.loads(_extract_result_text(result))
+                        self.assertNotIn("diff_preview", payload)
+                        self.assertEqual(payload["diff_stat"]["files_changed"], 1)
+                        success, failure = payload["commands_run"]
+                        self.assertEqual(success["command"], "python3 -m unittest")
+                        self.assertEqual(success["duration_ms"], 120)
+                        self.assertNotIn("error_output_tail", success)
+                        self.assertEqual(failure["exit_code"], 1)
+                        if full:
+                            self.assertEqual(success["output_tail"], "line1\nline2\nOK")
+                            self.assertEqual(failure["command"], FAILED_COMMAND)
+                            self.assertEqual(
+                                failure["error_output_tail"],
+                                "\n".join(FAILED_OUTPUT.splitlines()[-25:]),
+                            )
+                        else:
+                            self.assertNotIn("output_tail", success)
+                            self.assertEqual(failure["command"], "python3 - <<'PY' [+3 lines]")
+                            self.assertEqual(
+                                failure["error_output_tail"],
+                                "\n".join(FAILED_OUTPUT.splitlines()[-10:]),
+                            )
+
+        asyncio.run(_exercise())
+
+    def test_mcp_policy_overrides_on_start_continue_resume_and_fork(self) -> None:
+        mcp = create_mcp_server(self.config, client=self.client)
+
+        async def _exercise() -> None:
+            start = await mcp.call_tool(
+                "codex_start",
+                {"prompt": "Start", "sandbox": "read-only", "approval_policy": "never"},
+            )
+            thread_id = json.loads(_extract_result_text(start))["thread_id"]
+            await mcp.call_tool(
+                "codex_continue",
+                {
+                    "thread_id": thread_id,
+                    "prompt": "Continue with upgraded sandbox",
+                    "sandbox": "danger-full-access",
+                    "approval_policy": "on-request",
+                },
+            )
+            await mcp.call_tool(
+                "codex_continue",
+                {"thread_id": thread_id, "prompt": "Change approval only", "approval_policy": "never"},
+            )
+            self.client.close()
+            await mcp.call_tool(
+                "codex_continue",
+                {
+                    "thread_id": thread_id,
+                    "prompt": "Resume",
+                    "sandbox": "workspace-write",
+                    "approval_policy": "untrusted",
+                },
+            )
+            await mcp.call_tool(
+                "codex_fork",
+                {
+                    "thread_id": thread_id,
+                    "prompt": "Fork read-only",
+                    "sandbox": "read-only",
+                    "approval_policy": "never",
+                },
+            )
+            await mcp.call_tool("codex_fork", {"thread_id": thread_id, "prompt": "Fork with defaults"})
+            await mcp.call_tool("codex_continue", {"thread_id": thread_id, "prompt": "Continue"})
+
+        asyncio.run(_exercise())
+        self.assertEqual(
+            self._recorded_options("sandbox", "sandboxPolicy", "approvalPolicy"),
+            [
+                ("thread/start", {"sandbox": "read-only", "approvalPolicy": "never"}),
+                ("turn/start", {"sandboxPolicy": {"type": "readOnly"}, "approvalPolicy": "never"}),
+                ("turn/start", {"sandboxPolicy": {"type": "dangerFullAccess"}, "approvalPolicy": "on-request"}),
+                ("turn/start", {"approvalPolicy": "never"}),
+                ("thread/resume", {"sandbox": "workspace-write", "approvalPolicy": "untrusted"}),
+                ("turn/start", {"sandboxPolicy": {"type": "workspaceWrite"}, "approvalPolicy": "untrusted"}),
+                ("thread/fork", {"sandbox": "read-only", "approvalPolicy": "never"}),
+                ("turn/start", {"sandboxPolicy": {"type": "readOnly"}, "approvalPolicy": "never"}),
+                ("thread/fork", {}),
+                ("turn/start", {}),
+                ("turn/start", {}),
+            ],
+        )
+
+    def test_mcp_list_threads_reports_server_and_tracked_turn_status(self) -> None:
+        mcp = create_mcp_server(self.config, client=self.client)
+
+        async def _list() -> dict:
+            result = await mcp.call_tool("codex_list_threads", {})
+            return {thread["id"]: thread for thread in json.loads(_extract_result_text(result))["threads"]}
+
+        async def _exercise() -> None:
+            threads = await _list()
+            self.assertEqual(threads["thr_1"]["status"], "idle")
+            self.assertEqual(threads["unloaded"]["status"], "notLoaded")
+            self.assertEqual(threads["errored"]["status"], "systemError")
+            self.assertNotIn("status", threads["legacy"])
+            for thread in threads.values():
+                self.assertNotIn("active_turn_status", thread)
+
+            await mcp.call_tool("codex_start", {"prompt": "slow task", "wait_seconds": 0})
+            active = (await _list())["thr_1"]
+            self.assertEqual(active["status"], "active")
+            self.assertEqual(active["active_turn_status"], "inProgress")
+
+            await mcp.call_tool("codex_interrupt", {"thread_id": "thr_1"})
+            interrupted = (await _list())["thr_1"]
+            self.assertEqual(interrupted["status"], "idle")
+            self.assertEqual(interrupted["active_turn_status"], "interrupted")
+
+            self.client.close()
+            self.assertNotIn("active_turn_status", (await _list())["thr_1"])
 
         asyncio.run(_exercise())
 
@@ -163,7 +307,7 @@ class TestAppServerAndMcp(unittest.TestCase):
 
         asyncio.run(_exercise())
         self.assertEqual(
-            self._model_and_effort_requests(),
+            self._recorded_options("model", "effort"),
             [
                 ("thread/start", {"model": "test-model"}),
                 ("turn/start", {"model": "test-model", "effort": "high"}),
@@ -186,7 +330,7 @@ class TestAppServerAndMcp(unittest.TestCase):
         self.client.start_thread_and_turn(prompt="Use Codex settings")
 
         self.assertEqual(
-            self._model_and_effort_requests(),
+            self._recorded_options("model", "effort"),
             [
                 ("thread/start", {"model": "default-model"}),
                 ("turn/start", {"model": "default-model", "effort": "medium"}),
@@ -233,7 +377,7 @@ class TestAppServerAndMcp(unittest.TestCase):
 
         asyncio.run(_exercise())
         self.assertEqual(
-            self._model_and_effort_requests(),
+            self._recorded_options("model", "effort"),
             [
                 ("thread/start", {"model": "default-model"}),
                 ("turn/start", {"model": "default-model", "effort": "medium"}),
@@ -268,7 +412,7 @@ class TestAppServerAndMcp(unittest.TestCase):
 
         asyncio.run(_exercise())
         self.assertEqual(
-            self._model_and_effort_requests(),
+            self._recorded_options("model", "effort"),
             [
                 ("thread/start", {"model": "default-model"}),
                 ("turn/start", {"model": "default-model", "effort": "medium"}),

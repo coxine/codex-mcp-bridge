@@ -71,6 +71,7 @@ def create_mcp_server(
         wait_seconds: float | None = None,
         include_diff: bool = False,
         effort: str | None = None,
+        include_command_bodies: bool = False,
     ) -> str:
         """Start a fresh Codex thread, optionally overriding the default model and reasoning effort."""
         if not prompt.strip():
@@ -90,7 +91,10 @@ def create_mcp_server(
             )
         )
         return format_turn_summary(
-            state, include_diff=include_diff, max_diff_chars=config.max_diff_chars
+            state,
+            include_diff=include_diff,
+            max_diff_chars=config.max_diff_chars,
+            include_command_bodies=include_command_bodies,
         )
 
     @mcp.tool()
@@ -102,8 +106,11 @@ def create_mcp_server(
         wait_seconds: float | None = None,
         include_diff: bool = False,
         effort: str | None = None,
+        sandbox: SandboxLiteral | None = None,
+        approval_policy: ApprovalLiteral | None = None,
+        include_command_bodies: bool = False,
     ) -> str:
-        """Continue a Codex thread, auto-resuming as needed, with optional model and effort overrides."""
+        """Continue a Codex thread, auto-resuming as needed, with optional model, effort, and policy overrides."""
         if not thread_id.strip() or not prompt.strip():
             raise ToolError("'thread_id' and 'prompt' must not be empty.")
         model = _strip_optional(model, "model")
@@ -115,11 +122,16 @@ def create_mcp_server(
                 cwd=cwd,
                 model=model,
                 effort=effort,
+                sandbox=sandbox,
+                approval_policy=approval_policy,
                 wait_seconds=wait_seconds,
             )
         )
         return format_turn_summary(
-            state, include_diff=include_diff, max_diff_chars=config.max_diff_chars
+            state,
+            include_diff=include_diff,
+            max_diff_chars=config.max_diff_chars,
+            include_command_bodies=include_command_bodies,
         )
 
     @mcp.tool()
@@ -131,8 +143,11 @@ def create_mcp_server(
         include_diff: bool = False,
         model: str | None = None,
         effort: str | None = None,
+        sandbox: SandboxLiteral | None = None,
+        approval_policy: ApprovalLiteral | None = None,
+        include_command_bodies: bool = False,
     ) -> str:
-        """Fork a Codex thread and run a turn with optional model and effort overrides."""
+        """Fork a Codex thread and run a turn with optional model, effort, and policy overrides."""
         if not thread_id.strip() or not prompt.strip():
             raise ToolError("'thread_id' and 'prompt' must not be empty.")
         model = _strip_optional(model, "model")
@@ -144,11 +159,16 @@ def create_mcp_server(
                 cwd=cwd,
                 model=model,
                 effort=effort,
+                sandbox=sandbox,
+                approval_policy=approval_policy,
                 wait_seconds=wait_seconds,
             )
         )
         return format_turn_summary(
-            state, include_diff=include_diff, max_diff_chars=config.max_diff_chars
+            state,
+            include_diff=include_diff,
+            max_diff_chars=config.max_diff_chars,
+            include_command_bodies=include_command_bodies,
         )
 
     @mcp.tool()
@@ -175,6 +195,7 @@ def create_mcp_server(
         turn_id: str | None = None,
         wait_seconds: float = 0.0,
         include_diff: bool = False,
+        include_command_bodies: bool = False,
     ) -> str:
         """Check status and concise results of a running or completed Codex turn."""
         if not thread_id.strip():
@@ -187,7 +208,10 @@ def create_mcp_server(
             )
         )
         return format_turn_summary(
-            state, include_diff=include_diff, max_diff_chars=config.max_diff_chars
+            state,
+            include_diff=include_diff,
+            max_diff_chars=config.max_diff_chars,
+            include_command_bodies=include_command_bodies,
         )
 
     @mcp.tool()
